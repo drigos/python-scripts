@@ -3,7 +3,7 @@ import configparser
 import csv
 import os
 
-parser = argparse.ArgumentParser(description='Set AWS SSO profiles from a CSV file.')
+parser = argparse.ArgumentParser(description='Generate a CSV file from ~/.aws/config file.')
 parser.add_argument('--input-file', default='~/.aws/config', help='Input AWS config file. Default is ~/.aws/config.')
 parser.add_argument('--output-file', default='workspace/aws-profiles.csv', help='Output CSV file. Default is aws-profiles.csv.')
 

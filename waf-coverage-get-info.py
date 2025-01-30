@@ -7,17 +7,17 @@ from tqdm import tqdm
 # TODO: suporte a tag 'et:waf-ignore' para CloudFront
 # TODO: suporte a tag 'et:waf-ignore' para API Gateway
 
-parser = argparse.ArgumentParser(description='Set AWS SSO profiles from a CSV file.')
+parser = argparse.ArgumentParser(description='Get information about WAF coverage for AWS entrypoints.')
 parser.add_argument('--input-file', default='workspace/aws-profiles.csv', help='Input CSV file. Default is aws-profiles.csv.')
 parser.add_argument('--output-file', default='workspace/waf-coverage.csv', help='Output CSV file. Default is waf-coverage.csv.')
 
 args = parser.parse_args()
 
 input_csv_filepath = os.path.expanduser(args.input_file)
-output_file_path, output_file_extension = os.path.splitext(args.output_file)
-elb_csv_filepath = os.path.expanduser(f'{output_file_path}-for-elb{output_file_extension}')
-cloudfront_csv_filepath = os.path.expanduser(f'{output_file_path}-for-cloudfront{output_file_extension}')
-apigw_csv_filepath = os.path.expanduser(f'{output_file_path}-for-apigw{output_file_extension}')
+output_filepath, output_file_extension = os.path.splitext(args.output_file)
+elb_csv_filepath = os.path.expanduser(f'{output_filepath}-for-elb{output_file_extension}')
+cloudfront_csv_filepath = os.path.expanduser(f'{output_filepath}-for-cloudfront{output_file_extension}')
+apigw_csv_filepath = os.path.expanduser(f'{output_filepath}-for-apigw{output_file_extension}')
 
 
 def read_profiles_from_csv(csv_filepath):
@@ -42,7 +42,7 @@ def generate_basic_info(profile_info):
     }
 
 
-def get_all_elbv2_load_balancers(elbv2_client, page_size=400):
+def get_all_load_balancers_v2(elbv2_client, page_size=400):
     elbs_v2 = []
     paginator = elbv2_client.get_paginator('describe_load_balancers')
     for page in paginator.paginate(PaginationConfig={'PageSize': page_size}):
@@ -50,7 +50,7 @@ def get_all_elbv2_load_balancers(elbv2_client, page_size=400):
     return elbs_v2
 
 
-def get_all_elbv1_load_balancers(elb_client, page_size=400):
+def get_all_load_balancers_v1(elb_client, page_size=400):
     elbs_v1 = []
     paginator = elb_client.get_paginator('describe_load_balancers')
     for page in paginator.paginate(PaginationConfig={'PageSize': page_size}):
@@ -86,7 +86,7 @@ def get_all_api_gateways_v1(apigw_client):
 
 
 def get_elbv2_info(elbv2_client, wafv2_client, waf_regional_client, profile_info):
-    elbs_v2 = get_all_elbv2_load_balancers(elbv2_client)
+    elbs_v2 = get_all_load_balancers_v2(elbv2_client)
 
     elb_info_list = []
     for elb in tqdm(elbs_v2, desc='ELB v2'):
@@ -98,6 +98,7 @@ def get_elbv2_info(elbv2_client, wafv2_client, waf_regional_client, profile_info
         elb_info = {
             **basic_info,
             'name': elb['LoadBalancerName'],
+            'id': '/'.join(elb['LoadBalancerArn'].split('/')[1:]),
             'version': 'v2',
             'type': elb['Type'],
             'scheme': elb['Scheme'],
@@ -137,7 +138,7 @@ def get_elbv2_info(elbv2_client, wafv2_client, waf_regional_client, profile_info
 
 
 def get_elbv1_info(elb_client, profile_info):
-    elbs_v1 = get_all_elbv1_load_balancers(elb_client)
+    elbs_v1 = get_all_load_balancers_v1(elb_client)
 
     elb_info_list = []
     for elb in tqdm(elbs_v1, desc='ELB Classic'):
@@ -145,6 +146,7 @@ def get_elbv1_info(elb_client, profile_info):
         elb_info = {
             **basic_info,
             'name': elb['LoadBalancerName'],
+            'id': 'N/A',
             'version': 'v1',
             'type': 'classic',
             'scheme': elb['Scheme'],
