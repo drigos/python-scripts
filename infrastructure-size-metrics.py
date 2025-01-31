@@ -89,6 +89,8 @@ def get_vcpu_usage(clients, service, purchase_type='OnDemand'):
 
 def get_compute_metrics(clients):
     return {
+        'ec2_running_instances': get_ec2_running_instances_count(clients),
+        'ec2_created_instances': get_ec2_created_instances_count(clients),
         'ec2_ondemand_vcpu': get_vcpu_usage(clients, 'EC2', 'Standard/OnDemand'),
         'ec2_spot_vcpu': get_vcpu_usage(clients, 'EC2', 'Standard/Spot'),
         'fargate_ondemand_vcpu': get_vcpu_usage(clients, 'Fargate', 'Standard/OnDemand'),
@@ -130,20 +132,6 @@ def get_ecs_running_tasks(clients):
         return 0
 
 
-def get_eks_running_pods(clients):
-    try:
-        clusters = clients['eks'].list_clusters()['clusters']
-        if not clusters:
-            return 0
-
-        # Não é possível obter o número de pods diretamente via API
-        # Seria necessário configurar métricas do Container Insights
-        # Por ora, retornamos 0
-        return 0
-    except clients['eks'].exceptions.ClientError:
-        return 0
-
-
 def get_ecs_created_tasks(clients):
     """Get average number of created tasks for the last 12 months"""
     end_time = datetime.now(timezone.utc)
@@ -175,7 +163,6 @@ def get_container_metrics(clients):
     """Collect current container count for container services"""
     return {
         'ecs_running_tasks': get_ecs_running_tasks(clients),
-        'eks_running_pods': get_eks_running_pods(clients),
         'ecs_created_tasks': get_ecs_created_tasks(clients)
     }
 
@@ -271,7 +258,6 @@ def get_aws_clients(session):
         'ec2': session.client('ec2'),
         'cloudwatch': session.client('cloudwatch'),
         'ecs': session.client('ecs'),
-        'eks': session.client('eks'),
         'rds': session.client('rds'),
         'elasticache': session.client('elasticache'),
         'memorydb': session.client('memorydb')
@@ -291,8 +277,6 @@ def get_aws_infrastructure_size_information(profiles_file):
         
         counts_by_profile.append({
             **basic_info,
-            'ec2_running_instances': get_ec2_running_instances_count(clients),
-            'ec2_created_instances': get_ec2_created_instances_count(clients),
             **get_compute_metrics(clients),
             **get_container_metrics(clients),
             **get_database_metrics(clients)
@@ -315,7 +299,6 @@ if __name__ == "__main__":
         'fargate_ondemand_vcpu': 0,
         'fargate_spot_vcpu': 0,
         'ecs_running_tasks': 0,
-        'eks_running_pods': 0,
         'ecs_created_tasks': 0,
         'rds_instances': 0,
         'documentdb_instances': 0,
@@ -337,7 +320,6 @@ if __name__ == "__main__":
 
         print("\nContainer Resources:")
         print(f"ECS running tasks: {profile['ecs_running_tasks']}")
-        print(f"EKS running pods: {profile['eks_running_pods']}")
         print(f"ECS created tasks: {profile['ecs_created_tasks']}")
 
         print("\nDatabase Resources:")
@@ -353,6 +335,20 @@ if __name__ == "__main__":
         for metric in totals.keys():
             totals[metric] += profile[metric]
 
+    total_vcpus = (
+        totals['ec2_ondemand_vcpu'] + 
+        totals['ec2_spot_vcpu'] + 
+        totals['fargate_ondemand_vcpu'] + 
+        totals['fargate_spot_vcpu']
+    )
+    total_database_instances = (
+        totals['rds_instances'] +
+        totals['documentdb_instances'] +
+        totals['neptune_instances'] +
+        totals['elasticache_instances'] +
+        totals['memorydb_instances']
+    )
+
     print("\nTotal infrastructure metrics across all accounts:")
     print("\nCompute Resources:")
     print(f"Total EC2 running instances: {totals['ec2_running_instances']}")
@@ -361,10 +357,10 @@ if __name__ == "__main__":
     print(f"Total EC2 Spot vCPUs: {round(totals['ec2_spot_vcpu'], 2)}")
     print(f"Total Fargate On-Demand vCPUs: {round(totals['fargate_ondemand_vcpu'], 2)}")
     print(f"Total Fargate Spot vCPUs: {round(totals['fargate_spot_vcpu'], 2)}")
+    print(f"Total vCPUs (all compute services): {round(total_vcpus, 2)}")
 
     print("\nContainer Resources:")
     print(f"Total ECS running tasks: {totals['ecs_running_tasks']}")
-    print(f"Total EKS running pods: {totals['eks_running_pods']}")
     print(f"Total ECS created tasks: {round(totals['ecs_created_tasks'], 2)}")
 
     print("\nDatabase Resources:")
@@ -374,24 +370,4 @@ if __name__ == "__main__":
     print(f"Total ElastiCache instances: {totals['elasticache_instances']}")
     print(f"Total MemoryDB instances: {totals['memorydb_instances']}")
     print(f"Total RDS connections: {round(totals['rds_connections'], 2)}")
-
-    total_vcpus = (
-        totals['ec2_ondemand_vcpu'] + 
-        totals['ec2_spot_vcpu'] + 
-        totals['fargate_ondemand_vcpu'] + 
-        totals['fargate_spot_vcpu']
-    )
-    total_containers = totals['ecs_running_tasks'] + totals['eks_running_pods']
-    total_database_instances = (
-        totals['rds_instances'] +
-        totals['documentdb_instances'] +
-        totals['neptune_instances'] +
-        totals['elasticache_instances'] +
-        totals['memorydb_instances']
-    )
-
-    print()
-    print(f"Total vCPUs (all compute services): {round(total_vcpus, 2)}")
-    print(f"Total containers (all container services): {total_containers}")
     print(f"Total database instances (all database services): {total_database_instances}")
-    print(f"Total database connections (RDS only): {round(totals['rds_connections'], 2)}")
