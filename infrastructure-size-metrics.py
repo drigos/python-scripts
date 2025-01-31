@@ -144,11 +144,39 @@ def get_eks_running_pods(clients):
         return 0
 
 
+def get_ecs_created_tasks(clients):
+    """Get average number of created tasks for the last 12 months"""
+    end_time = datetime.now(timezone.utc)
+    start_time = end_time - timedelta(days=365)
+
+    response = clients['cloudwatch'].get_metric_statistics(
+        Namespace='AWS/Usage',
+        MetricName='CallCount',
+        Dimensions=[
+            {'Name': 'Type', 'Value': 'API'},
+            {'Name': 'Resource', 'Value': 'RunTask'},  # Mudado de CreateService para RunTask
+            {'Name': 'Service', 'Value': 'ECS'},
+            {'Name': 'Class', 'Value': 'None'}
+        ],
+        StartTime=start_time,
+        EndTime=end_time,
+        Period=2592000,  # 30 dias em segundos
+        Statistics=['Sum']
+    )
+    
+    if not response['Datapoints']:
+        return 0
+    
+    monthly_calls = [point['Sum'] for point in response['Datapoints']]
+    return round(sum(monthly_calls) / len(monthly_calls), 2) if monthly_calls else 0
+
+
 def get_container_metrics(clients):
     """Collect current container count for container services"""
     return {
-        'ecs_tasks': get_ecs_running_tasks(clients),
-        'eks_pods': get_eks_running_pods(clients)
+        'ecs_running_tasks': get_ecs_running_tasks(clients),
+        'eks_running_pods': get_eks_running_pods(clients),
+        'ecs_created_tasks': get_ecs_created_tasks(clients)
     }
 
 
@@ -286,8 +314,9 @@ if __name__ == "__main__":
         'ec2_spot_vcpu': 0,
         'fargate_ondemand_vcpu': 0,
         'fargate_spot_vcpu': 0,
-        'ecs_tasks': 0,
-        'eks_pods': 0,
+        'ecs_running_tasks': 0,
+        'eks_running_pods': 0,
+        'ecs_created_tasks': 0,
         'rds_instances': 0,
         'documentdb_instances': 0,
         'neptune_instances': 0,
@@ -307,8 +336,9 @@ if __name__ == "__main__":
         print(f"Fargate Spot vCPUs: {profile['fargate_spot_vcpu']}")
 
         print("\nContainer Resources:")
-        print(f"ECS Tasks: {profile['ecs_tasks']}")
-        print(f"EKS Pods: {profile['eks_pods']}")
+        print(f"ECS running tasks: {profile['ecs_running_tasks']}")
+        print(f"EKS running pods: {profile['eks_running_pods']}")
+        print(f"ECS created tasks: {profile['ecs_created_tasks']}")
 
         print("\nDatabase Resources:")
         print(f"RDS instances: {profile['rds_instances']}")
@@ -316,7 +346,7 @@ if __name__ == "__main__":
         print(f"Neptune instances: {profile['neptune_instances']}")
         print(f"ElastiCache instances: {profile['elasticache_instances']}")
         print(f"MemoryDB instances: {profile['memorydb_instances']}")
-        print(f"RDS avg connections: {profile['rds_connections']}")
+        print(f"RDS connections: {profile['rds_connections']}")
 
         print("-" * 80)
 
@@ -333,8 +363,9 @@ if __name__ == "__main__":
     print(f"Total Fargate Spot vCPUs: {round(totals['fargate_spot_vcpu'], 2)}")
 
     print("\nContainer Resources:")
-    print(f"Total ECS Tasks: {totals['ecs_tasks']}")
-    print(f"Total EKS Pods: {totals['eks_pods']}")
+    print(f"Total ECS running tasks: {totals['ecs_running_tasks']}")
+    print(f"Total EKS running pods: {totals['eks_running_pods']}")
+    print(f"Total ECS created tasks: {round(totals['ecs_created_tasks'], 2)}")
 
     print("\nDatabase Resources:")
     print(f"Total RDS instances: {totals['rds_instances']}")
@@ -350,7 +381,7 @@ if __name__ == "__main__":
         totals['fargate_ondemand_vcpu'] + 
         totals['fargate_spot_vcpu']
     )
-    total_containers = totals['ecs_tasks'] + totals['eks_pods']
+    total_containers = totals['ecs_running_tasks'] + totals['eks_running_pods']
     total_database_instances = (
         totals['rds_instances'] +
         totals['documentdb_instances'] +
