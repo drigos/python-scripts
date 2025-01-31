@@ -96,6 +96,72 @@ def get_compute_metrics(cloudwatch_client):
     }
 
 
+def get_rds_instance_count(session):
+    rds = session.client('rds')
+    instances = rds.describe_db_instances()['DBInstances']
+    # Filtrar apenas instâncias RDS (mysql, postgres, oracle, sqlserver, mariadb)
+    rds_instances = [
+        instance for instance in instances
+        if instance['Engine'] not in ['docdb', 'neptune']
+    ]
+    return len(rds_instances)
+
+
+def get_documentdb_instance_count(session):
+    docdb = session.client('rds')  # DocumentDB usa a API do RDS
+    try:
+        instances = docdb.describe_db_instances()['DBInstances']
+        # Filtrar apenas instâncias DocumentDB
+        docdb_instances = [
+            instance for instance in instances
+            if instance['Engine'] == 'docdb'
+        ]
+        total_instances = len(docdb_instances)
+        return total_instances
+    except docdb.exceptions.ClientError:
+        return 0
+
+
+def get_neptune_instance_count(session):
+    neptune = session.client('rds')  # Neptune também usa a API do RDS
+    try:
+        instances = neptune.describe_db_instances()['DBInstances']
+        # Filtrar apenas instâncias Neptune
+        neptune_instances = [
+            instance for instance in instances
+            if instance['Engine'] == 'neptune'
+        ]
+        return len(neptune_instances)
+    except neptune.exceptions.ClientError:
+        return 0
+
+
+def get_elasticache_instance_count(session):
+    elasticache = session.client('elasticache')
+    clusters = elasticache.describe_cache_clusters()['CacheClusters']
+    return len(clusters)
+
+
+def get_memorydb_instance_count(session):
+    memorydb = session.client('memorydb')
+    try:
+        clusters = memorydb.describe_clusters()['Clusters']
+        return len(clusters)
+    except memorydb.exceptions.ClientError:
+        return 0
+
+
+def get_database_metrics(session):
+    """Collect current instance count for all managed database services"""
+    return {
+        'rds_instances': get_rds_instance_count(session),
+        'documentdb_instances': get_documentdb_instance_count(session),
+        'neptune_instances': get_neptune_instance_count(session),
+        'elasticache_instances': get_elasticache_instance_count(session),
+        'memorydb_instances': get_memorydb_instance_count(session)
+    }
+
+
 def get_aws_infrastructure_size_information(profiles_file):
     profiles = read_profiles_from_csv(profiles_file)
     counts_by_profile = []
@@ -108,12 +174,14 @@ def get_aws_infrastructure_size_information(profiles_file):
         print(f"Scanning profile: {profile_info['profile_name']}")
         basic_info = generate_basic_info(profile_info)
         compute_metrics = get_compute_metrics(cloudwatch_client)
+        database_metrics = get_database_metrics(session)
         
         counts_by_profile.append({
             **basic_info,
             'ec2_running_instances': get_ec2_running_instances_count(ec2_client),
             'ec2_created_instances': get_ec2_created_instances_count(cloudwatch_client),
-            **compute_metrics
+            **compute_metrics,
+            **database_metrics
         })
 
     return counts_by_profile
@@ -122,7 +190,7 @@ def get_aws_infrastructure_size_information(profiles_file):
 if __name__ == "__main__":
     counts_by_profile = get_aws_infrastructure_size_information(input_csv_filepath)
 
-    print("\nCompute metrics by account:")
+    print("\nInfrastructure metrics by account:")
     print("-" * 80)
     
     totals = {
@@ -131,27 +199,37 @@ if __name__ == "__main__":
         'ec2_ondemand_vcpu': 0,
         'ec2_spot_vcpu': 0,
         'fargate_ondemand_vcpu': 0,
-        'fargate_spot_vcpu': 0
+        'fargate_spot_vcpu': 0,
+        'rds_instances': 0,
+        'documentdb_instances': 0,
+        'neptune_instances': 0,
+        'elasticache_instances': 0,
+        'memorydb_instances': 0
     }
     
     for profile in counts_by_profile:
         print(f"\n{profile['profile_prefix']}: {profile['account_id']} ({profile['profile_name']})")
+        print("\nCompute Resources:")
         print(f"EC2 running instances: {profile['ec2_running_instances']}")
         print(f"EC2 created instances: {profile['ec2_created_instances']}")
         print(f"EC2 On-Demand vCPUs: {profile['ec2_ondemand_vcpu']}")
         print(f"EC2 Spot vCPUs: {profile['ec2_spot_vcpu']}")
         print(f"Fargate On-Demand vCPUs: {profile['fargate_ondemand_vcpu']}")
         print(f"Fargate Spot vCPUs: {profile['fargate_spot_vcpu']}")
+        
+        print("\nDatabase Resources:")
+        print(f"RDS instances: {profile['rds_instances']}")
+        print(f"DocumentDB instances: {profile['documentdb_instances']}")
+        print(f"Neptune instances: {profile['neptune_instances']}")
+        print(f"ElastiCache instances: {profile['elasticache_instances']}")
+        print(f"MemoryDB instances: {profile['memorydb_instances']}")
         print("-" * 80)
         
-        totals['ec2_running_instances'] += profile['ec2_running_instances']
-        totals['ec2_created_instances'] += profile['ec2_created_instances']
-        totals['ec2_ondemand_vcpu'] += profile['ec2_ondemand_vcpu']
-        totals['ec2_spot_vcpu'] += profile['ec2_spot_vcpu']
-        totals['fargate_ondemand_vcpu'] += profile['fargate_ondemand_vcpu']
-        totals['fargate_spot_vcpu'] += profile['fargate_spot_vcpu']
+        for metric in totals.keys():
+            totals[metric] += profile[metric]
 
-    print("\nTotal compute metrics across all accounts:")
+    print("\nTotal infrastructure metrics across all accounts:")
+    print("\nCompute Resources:")
     print(f"Total EC2 running instances: {totals['ec2_running_instances']}")
     print(f"Total EC2 created instances: {round(totals['ec2_created_instances'], 2)}")
     print(f"Total EC2 On-Demand vCPUs: {round(totals['ec2_ondemand_vcpu'], 2)}")
@@ -159,10 +237,26 @@ if __name__ == "__main__":
     print(f"Total Fargate On-Demand vCPUs: {round(totals['fargate_ondemand_vcpu'], 2)}")
     print(f"Total Fargate Spot vCPUs: {round(totals['fargate_spot_vcpu'], 2)}")
     
+    print("\nDatabase Resources:")
+    print(f"Total RDS instances: {totals['rds_instances']}")
+    print(f"Total DocumentDB instances: {totals['documentdb_instances']}")
+    print(f"Total Neptune instances: {totals['neptune_instances']}")
+    print(f"Total ElastiCache instances: {totals['elasticache_instances']}")
+    print(f"Total MemoryDB instances: {totals['memorydb_instances']}")
+    
     total_vcpus = (
         totals['ec2_ondemand_vcpu'] + 
         totals['ec2_spot_vcpu'] + 
         totals['fargate_ondemand_vcpu'] + 
         totals['fargate_spot_vcpu']
     )
-    print(f"\nTotal vCPUs (all services): {round(total_vcpus, 2)}")
+    total_databases = (
+        totals['rds_instances'] +
+        totals['documentdb_instances'] +
+        totals['neptune_instances'] +
+        totals['elasticache_instances'] +
+        totals['memorydb_instances']
+    )
+    
+    print(f"\nTotal vCPUs (all compute services): {round(total_vcpus, 2)}")
+    print(f"Total database instances (all database services): {total_databases}")
