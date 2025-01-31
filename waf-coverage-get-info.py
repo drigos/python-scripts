@@ -3,13 +3,14 @@ import boto3
 import csv
 import os
 from tqdm import tqdm
+from read_profiles import read_profiles_from_csv  # Import the function from the new module
 
 # TODO: suporte a tag 'et:waf-ignore' para CloudFront
 # TODO: suporte a tag 'et:waf-ignore' para API Gateway
 
 parser = argparse.ArgumentParser(description='Get information about WAF coverage for AWS entrypoints.')
-parser.add_argument('--input-file', default='workspace/aws-profiles.csv', help='Input CSV file. Default is aws-profiles.csv.')
-parser.add_argument('--output-file', default='workspace/waf-coverage.csv', help='Output CSV file. Default is waf-coverage.csv.')
+parser.add_argument('--input-file', default='workspace/aws-profiles.csv', help='Input CSV file. Default is workspace/aws-profiles.csv.')
+parser.add_argument('--output-file', default='workspace/waf-coverage.csv', help='Output CSV file. Default is workspace/waf-coverage.csv.')
 
 args = parser.parse_args()
 
@@ -18,19 +19,6 @@ output_filepath, output_file_extension = os.path.splitext(args.output_file)
 elb_csv_filepath = os.path.expanduser(f'{output_filepath}-for-elb{output_file_extension}')
 cloudfront_csv_filepath = os.path.expanduser(f'{output_filepath}-for-cloudfront{output_file_extension}')
 apigw_csv_filepath = os.path.expanduser(f'{output_filepath}-for-apigw{output_file_extension}')
-
-
-def read_profiles_from_csv(csv_filepath):
-    profiles = []
-    with open(csv_filepath, mode='r', newline='', encoding='utf-8') as file:
-        reader = csv.DictReader(file)
-        for row in reader:
-            profiles.append({
-                'sso_session': row['sso_session'],
-                'profile_name': row['profile_name'],
-                'account_id': row['account_id']
-            })
-    return profiles
 
 
 def generate_basic_info(profile_info):
