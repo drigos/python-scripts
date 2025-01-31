@@ -162,6 +162,65 @@ def get_database_metrics(session):
     }
 
 
+def get_ecs_running_tasks(session):
+    ecs = session.client('ecs')
+    total_tasks = 0
+    
+    try:
+        # Listar todos os clusters usando paginator
+        clusters = []
+        cluster_paginator = ecs.get_paginator('list_clusters')
+        for page in cluster_paginator.paginate():
+            clusters.extend(page['clusterArns'])
+            
+        if not clusters:
+            return 0
+            
+        # Obter detalhes dos serviços em cada cluster
+        for cluster in clusters:
+            services_paginator = ecs.get_paginator('list_services')
+            for page in services_paginator.paginate(cluster=cluster):
+                if not page['serviceArns']:
+                    continue
+                    
+                services = ecs.describe_services(
+                    cluster=cluster,
+                    services=page['serviceArns']
+                )['services']
+                
+                for service in services:
+                    if service['status'] == 'ACTIVE':
+                        total_tasks += service['runningCount']
+        
+        return total_tasks
+    except ecs.exceptions.ClientError:
+        return 0
+
+
+def get_eks_running_pods(session):
+    eks = session.client('eks')
+    
+    try:
+        clusters = eks.list_clusters()['clusters']
+        if not clusters:
+            return 0
+            
+        # Não é possível obter o número de pods diretamente via API
+        # Seria necessário configurar métricas do Container Insights
+        # Por ora, retornamos 0
+        return 0
+    except eks.exceptions.ClientError:
+        return 0
+
+
+def get_container_metrics(session):
+    """Collect current container count for container services"""
+    return {
+        'ecs_tasks': get_ecs_running_tasks(session),
+        'eks_pods': get_eks_running_pods(session)
+    }
+
+
 def get_aws_infrastructure_size_information(profiles_file):
     profiles = read_profiles_from_csv(profiles_file)
     counts_by_profile = []
@@ -175,13 +234,15 @@ def get_aws_infrastructure_size_information(profiles_file):
         basic_info = generate_basic_info(profile_info)
         compute_metrics = get_compute_metrics(cloudwatch_client)
         database_metrics = get_database_metrics(session)
+        container_metrics = get_container_metrics(session)
         
         counts_by_profile.append({
             **basic_info,
             'ec2_running_instances': get_ec2_running_instances_count(ec2_client),
             'ec2_created_instances': get_ec2_created_instances_count(cloudwatch_client),
             **compute_metrics,
-            **database_metrics
+            **database_metrics,
+            **container_metrics
         })
 
     return counts_by_profile
@@ -204,7 +265,9 @@ if __name__ == "__main__":
         'documentdb_instances': 0,
         'neptune_instances': 0,
         'elasticache_instances': 0,
-        'memorydb_instances': 0
+        'memorydb_instances': 0,
+        'ecs_tasks': 0,
+        'eks_pods': 0
     }
     
     for profile in counts_by_profile:
@@ -223,6 +286,10 @@ if __name__ == "__main__":
         print(f"Neptune instances: {profile['neptune_instances']}")
         print(f"ElastiCache instances: {profile['elasticache_instances']}")
         print(f"MemoryDB instances: {profile['memorydb_instances']}")
+        
+        print("\nContainer Resources:")
+        print(f"ECS Tasks: {profile['ecs_tasks']}")
+        print(f"EKS Pods: {profile['eks_pods']}")
         print("-" * 80)
         
         for metric in totals.keys():
@@ -244,6 +311,10 @@ if __name__ == "__main__":
     print(f"Total ElastiCache instances: {totals['elasticache_instances']}")
     print(f"Total MemoryDB instances: {totals['memorydb_instances']}")
     
+    print("\nContainer Resources:")
+    print(f"Total ECS Tasks: {totals['ecs_tasks']}")
+    print(f"Total EKS Pods: {totals['eks_pods']}")
+    
     total_vcpus = (
         totals['ec2_ondemand_vcpu'] + 
         totals['ec2_spot_vcpu'] + 
@@ -257,6 +328,8 @@ if __name__ == "__main__":
         totals['elasticache_instances'] +
         totals['memorydb_instances']
     )
+    total_containers = totals['ecs_tasks'] + totals['eks_pods']
     
     print(f"\nTotal vCPUs (all compute services): {round(total_vcpus, 2)}")
     print(f"Total database instances (all database services): {total_databases}")
+    print(f"Total containers (all container services): {total_containers}")
