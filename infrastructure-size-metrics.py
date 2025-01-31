@@ -96,6 +96,65 @@ def get_compute_metrics(cloudwatch_client):
     }
 
 
+def get_ecs_running_tasks(session):
+    ecs = session.client('ecs')
+    total_tasks = 0
+
+    try:
+        # Listar todos os clusters usando paginator
+        clusters = []
+        cluster_paginator = ecs.get_paginator('list_clusters')
+        for page in cluster_paginator.paginate():
+            clusters.extend(page['clusterArns'])
+
+        if not clusters:
+            return 0
+
+        # Obter detalhes dos serviços em cada cluster
+        for cluster in clusters:
+            services_paginator = ecs.get_paginator('list_services')
+            for page in services_paginator.paginate(cluster=cluster):
+                if not page['serviceArns']:
+                    continue
+
+                services = ecs.describe_services(
+                    cluster=cluster,
+                    services=page['serviceArns']
+                )['services']
+
+                for service in services:
+                    if service['status'] == 'ACTIVE':
+                        total_tasks += service['runningCount']
+
+        return total_tasks
+    except ecs.exceptions.ClientError:
+        return 0
+
+
+def get_eks_running_pods(session):
+    eks = session.client('eks')
+
+    try:
+        clusters = eks.list_clusters()['clusters']
+        if not clusters:
+            return 0
+
+        # Não é possível obter o número de pods diretamente via API
+        # Seria necessário configurar métricas do Container Insights
+        # Por ora, retornamos 0
+        return 0
+    except eks.exceptions.ClientError:
+        return 0
+
+
+def get_container_metrics(session):
+    """Collect current container count for container services"""
+    return {
+        'ecs_tasks': get_ecs_running_tasks(session),
+        'eks_pods': get_eks_running_pods(session)
+    }
+
+
 def get_rds_instance_count(session):
     rds = session.client('rds')
     instances = rds.describe_db_instances()['DBInstances']
@@ -131,7 +190,8 @@ def get_neptune_instance_count(session):
             instance for instance in instances
             if instance['Engine'] == 'neptune'
         ]
-        return len(neptune_instances)
+        total_instances = len(neptune_instances)
+        return total_instances
     except neptune.exceptions.ClientError:
         return 0
 
@@ -151,73 +211,39 @@ def get_memorydb_instance_count(session):
         return 0
 
 
+def get_db_connections_average(cloudwatch_client, db_type):
+    """Get average database connections for the last 12 months"""
+    end_time = datetime.now(timezone.utc)
+    start_time = end_time - timedelta(days=365)
+
+    response = cloudwatch_client.get_metric_statistics(
+        Namespace="AWS/RDS",
+        MetricName="DatabaseConnections",
+        Dimensions=[],
+        StartTime=start_time,
+        EndTime=end_time,
+        Period=2592000,  # 30 dias em segundos
+        Statistics=['Sum']
+    )
+    
+    if not response['Datapoints']:
+        return 0
+    
+    monthly_averages = [point['Sum'] for point in response['Datapoints']]
+    return round(sum(monthly_averages) / len(monthly_averages), 2) if monthly_averages else 0
+
+
 def get_database_metrics(session):
-    """Collect current instance count for all managed database services"""
+    """Collect current instance count and connection metrics for all managed database services"""
+    cloudwatch_client = session.client('cloudwatch')
+
     return {
         'rds_instances': get_rds_instance_count(session),
         'documentdb_instances': get_documentdb_instance_count(session),
         'neptune_instances': get_neptune_instance_count(session),
         'elasticache_instances': get_elasticache_instance_count(session),
-        'memorydb_instances': get_memorydb_instance_count(session)
-    }
-
-
-def get_ecs_running_tasks(session):
-    ecs = session.client('ecs')
-    total_tasks = 0
-    
-    try:
-        # Listar todos os clusters usando paginator
-        clusters = []
-        cluster_paginator = ecs.get_paginator('list_clusters')
-        for page in cluster_paginator.paginate():
-            clusters.extend(page['clusterArns'])
-            
-        if not clusters:
-            return 0
-            
-        # Obter detalhes dos serviços em cada cluster
-        for cluster in clusters:
-            services_paginator = ecs.get_paginator('list_services')
-            for page in services_paginator.paginate(cluster=cluster):
-                if not page['serviceArns']:
-                    continue
-                    
-                services = ecs.describe_services(
-                    cluster=cluster,
-                    services=page['serviceArns']
-                )['services']
-                
-                for service in services:
-                    if service['status'] == 'ACTIVE':
-                        total_tasks += service['runningCount']
-        
-        return total_tasks
-    except ecs.exceptions.ClientError:
-        return 0
-
-
-def get_eks_running_pods(session):
-    eks = session.client('eks')
-    
-    try:
-        clusters = eks.list_clusters()['clusters']
-        if not clusters:
-            return 0
-            
-        # Não é possível obter o número de pods diretamente via API
-        # Seria necessário configurar métricas do Container Insights
-        # Por ora, retornamos 0
-        return 0
-    except eks.exceptions.ClientError:
-        return 0
-
-
-def get_container_metrics(session):
-    """Collect current container count for container services"""
-    return {
-        'ecs_tasks': get_ecs_running_tasks(session),
-        'eks_pods': get_eks_running_pods(session)
+        'memorydb_instances': get_memorydb_instance_count(session),
+        'rds_connections': get_db_connections_average(cloudwatch_client, 'rds')
     }
 
 
@@ -233,16 +259,16 @@ def get_aws_infrastructure_size_information(profiles_file):
         print(f"Scanning profile: {profile_info['profile_name']}")
         basic_info = generate_basic_info(profile_info)
         compute_metrics = get_compute_metrics(cloudwatch_client)
-        database_metrics = get_database_metrics(session)
         container_metrics = get_container_metrics(session)
+        database_metrics = get_database_metrics(session)
         
         counts_by_profile.append({
             **basic_info,
             'ec2_running_instances': get_ec2_running_instances_count(ec2_client),
             'ec2_created_instances': get_ec2_created_instances_count(cloudwatch_client),
             **compute_metrics,
-            **database_metrics,
-            **container_metrics
+            **container_metrics,
+            **database_metrics
         })
 
     return counts_by_profile
@@ -261,13 +287,14 @@ if __name__ == "__main__":
         'ec2_spot_vcpu': 0,
         'fargate_ondemand_vcpu': 0,
         'fargate_spot_vcpu': 0,
+        'ecs_tasks': 0,
+        'eks_pods': 0,
         'rds_instances': 0,
         'documentdb_instances': 0,
         'neptune_instances': 0,
         'elasticache_instances': 0,
         'memorydb_instances': 0,
-        'ecs_tasks': 0,
-        'eks_pods': 0
+        'rds_connections': 0
     }
     
     for profile in counts_by_profile:
@@ -279,19 +306,20 @@ if __name__ == "__main__":
         print(f"EC2 Spot vCPUs: {profile['ec2_spot_vcpu']}")
         print(f"Fargate On-Demand vCPUs: {profile['fargate_ondemand_vcpu']}")
         print(f"Fargate Spot vCPUs: {profile['fargate_spot_vcpu']}")
-        
+
+        print("\nContainer Resources:")
+        print(f"ECS Tasks: {profile['ecs_tasks']}")
+        print(f"EKS Pods: {profile['eks_pods']}")
+        print("-" * 80)
+
         print("\nDatabase Resources:")
         print(f"RDS instances: {profile['rds_instances']}")
         print(f"DocumentDB instances: {profile['documentdb_instances']}")
         print(f"Neptune instances: {profile['neptune_instances']}")
         print(f"ElastiCache instances: {profile['elasticache_instances']}")
         print(f"MemoryDB instances: {profile['memorydb_instances']}")
-        
-        print("\nContainer Resources:")
-        print(f"ECS Tasks: {profile['ecs_tasks']}")
-        print(f"EKS Pods: {profile['eks_pods']}")
-        print("-" * 80)
-        
+        print(f"RDS avg connections: {profile['rds_connections']}")
+
         for metric in totals.keys():
             totals[metric] += profile[metric]
 
@@ -303,33 +331,36 @@ if __name__ == "__main__":
     print(f"Total EC2 Spot vCPUs: {round(totals['ec2_spot_vcpu'], 2)}")
     print(f"Total Fargate On-Demand vCPUs: {round(totals['fargate_ondemand_vcpu'], 2)}")
     print(f"Total Fargate Spot vCPUs: {round(totals['fargate_spot_vcpu'], 2)}")
-    
+
+    print("\nContainer Resources:")
+    print(f"Total ECS Tasks: {totals['ecs_tasks']}")
+    print(f"Total EKS Pods: {totals['eks_pods']}")
+
     print("\nDatabase Resources:")
     print(f"Total RDS instances: {totals['rds_instances']}")
     print(f"Total DocumentDB instances: {totals['documentdb_instances']}")
     print(f"Total Neptune instances: {totals['neptune_instances']}")
     print(f"Total ElastiCache instances: {totals['elasticache_instances']}")
     print(f"Total MemoryDB instances: {totals['memorydb_instances']}")
-    
-    print("\nContainer Resources:")
-    print(f"Total ECS Tasks: {totals['ecs_tasks']}")
-    print(f"Total EKS Pods: {totals['eks_pods']}")
-    
+    print(f"Total RDS connections: {round(totals['rds_connections'], 2)}")
+
     total_vcpus = (
         totals['ec2_ondemand_vcpu'] + 
         totals['ec2_spot_vcpu'] + 
         totals['fargate_ondemand_vcpu'] + 
         totals['fargate_spot_vcpu']
     )
-    total_databases = (
+    total_containers = totals['ecs_tasks'] + totals['eks_pods']
+    total_database_instances = (
         totals['rds_instances'] +
         totals['documentdb_instances'] +
         totals['neptune_instances'] +
         totals['elasticache_instances'] +
         totals['memorydb_instances']
     )
-    total_containers = totals['ecs_tasks'] + totals['eks_pods']
-    
-    print(f"\nTotal vCPUs (all compute services): {round(total_vcpus, 2)}")
-    print(f"Total database instances (all database services): {total_databases}")
+
+    print()
+    print(f"Total vCPUs (all compute services): {round(total_vcpus, 2)}")
     print(f"Total containers (all container services): {total_containers}")
+    print(f"Total database instances (all database services): {total_database_instances}")
+    print(f"Total database connections (RDS only): {round(totals['rds_connections'], 2)}")
