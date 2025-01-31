@@ -3,7 +3,7 @@ import boto3
 import csv
 import os
 from tqdm import tqdm
-from read_profiles import read_profiles_from_csv  # Import the function from the new module
+from read_profiles import read_profiles_from_csv, generate_basic_info  # Import the function from the new module
 
 # TODO: suporte a tag 'et:waf-ignore' para CloudFront
 # TODO: suporte a tag 'et:waf-ignore' para API Gateway
@@ -19,15 +19,6 @@ output_filepath, output_file_extension = os.path.splitext(args.output_file)
 elb_csv_filepath = os.path.expanduser(f'{output_filepath}-for-elb{output_file_extension}')
 cloudfront_csv_filepath = os.path.expanduser(f'{output_filepath}-for-cloudfront{output_file_extension}')
 apigw_csv_filepath = os.path.expanduser(f'{output_filepath}-for-apigw{output_file_extension}')
-
-
-def generate_basic_info(profile_info):
-    return {
-        'sso_session': profile_info['sso_session'],
-        'profile_prefix': profile_info['profile_name'].split('-')[0],
-        'profile_name': profile_info['profile_name'],
-        'account_id': profile_info['account_id']
-    }
 
 
 def get_all_load_balancers_v2(elbv2_client, page_size=400):
