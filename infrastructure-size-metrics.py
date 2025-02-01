@@ -355,12 +355,114 @@ def get_apigateway_requests(clients):
     return round(sum(monthly_sums) / len(monthly_sums), 2) if monthly_sums else 0
 
 
+def get_alb_bytes(clients):
+    """Get average monthly processed bytes for ALBs"""
+    end_time = datetime.now(timezone.utc)
+    start_time = end_time - timedelta(days=365)
+    total_bytes = 0
+
+    paginator = clients['elbv2'].get_paginator('describe_load_balancers')
+    for page in paginator.paginate():
+        for lb in page['LoadBalancers']:
+            if lb['Type'] != 'application':
+                continue
+
+            lb_dimension = '/'.join(lb['LoadBalancerArn'].split('/')[-3:])
+
+            response = clients['cloudwatch'].get_metric_statistics(
+                Namespace='AWS/ApplicationELB',
+                MetricName='ProcessedBytes',
+                Dimensions=[
+                    {
+                        'Name': 'LoadBalancer',
+                        'Value': lb_dimension
+                    }
+                ],
+                StartTime=start_time,
+                EndTime=end_time,
+                Period=2592000,
+                Statistics=['Sum']
+            )
+
+            if not response['Datapoints']:
+                continue
+
+            monthly_sums = [point['Sum'] for point in response['Datapoints']]
+            total_bytes += sum(monthly_sums) / len(monthly_sums) if monthly_sums else 0
+
+    return round(total_bytes, 2)
+
+
+def get_cloudfront_bytes(clients):
+    """Get average monthly downloaded bytes for CloudFront from us-east-1 region"""
+    end_time = datetime.now(timezone.utc)
+    start_time = end_time - timedelta(days=365)
+    total_bytes = 0
+
+    cloudwatch_global = clients['session'].client('cloudwatch', region_name='us-east-1')
+    paginator = clients['cloudfront'].get_paginator('list_distributions')
+    
+    for page in paginator.paginate():
+        for distribution in page['DistributionList'].get('Items', []):
+            response = cloudwatch_global.get_metric_statistics(
+                Namespace='AWS/CloudFront',
+                MetricName='BytesDownloaded',
+                Dimensions=[
+                    {
+                        'Name': 'DistributionId',
+                        'Value': distribution['Id']
+                    },
+                    {
+                        'Name': 'Region',
+                        'Value': 'Global'
+                    }
+                ],
+                StartTime=start_time,
+                EndTime=end_time,
+                Period=2592000,
+                Statistics=['Sum']
+            )
+
+            if not response['Datapoints']:
+                continue
+
+            monthly_sums = [point['Sum'] for point in response['Datapoints']]
+            total_bytes += sum(monthly_sums) / len(monthly_sums) if monthly_sums else 0
+
+    return round(total_bytes, 2)
+
+
+def get_apigateway_bytes(clients):
+    """Get average monthly processed bytes for API Gateway"""
+    end_time = datetime.now(timezone.utc)
+    start_time = end_time - timedelta(days=365)
+
+    response = clients['cloudwatch'].get_metric_statistics(
+        Namespace='AWS/ApiGateway',
+        MetricName='DataProcessed',
+        Dimensions=[],
+        StartTime=start_time,
+        EndTime=end_time,
+        Period=2592000,
+        Statistics=['Sum']
+    )
+
+    if not response['Datapoints']:
+        return 0
+
+    monthly_sums = [point['Sum'] for point in response['Datapoints']]
+    return round(sum(monthly_sums) / len(monthly_sums), 2) if monthly_sums else 0
+
+
 def get_request_metrics(clients):
-    """Collect average monthly requests for all entry points"""
+    """Collect average monthly requests and bytes for all entry points"""
     return {
         'alb_requests': get_alb_requests(clients),
         'cloudfront_requests': get_cloudfront_requests(clients),
-        'apigateway_requests': get_apigateway_requests(clients)
+        'apigateway_requests': get_apigateway_requests(clients),
+        'alb_bytes': get_alb_bytes(clients),
+        'cloudfront_bytes': get_cloudfront_bytes(clients),
+        'apigateway_bytes': get_apigateway_bytes(clients)
     }
 
 
@@ -424,7 +526,10 @@ if __name__ == "__main__":
         'rds_connections': 0,
         'alb_requests': 0,
         'cloudfront_requests': 0,
-        'apigateway_requests': 0
+        'apigateway_requests': 0,
+        'alb_bytes': 0,
+        'cloudfront_bytes': 0,
+        'apigateway_bytes': 0
     }
     
     for profile in counts_by_profile:
@@ -453,6 +558,9 @@ if __name__ == "__main__":
         print(f"ALB Requests: {profile['alb_requests']}")
         print(f"CloudFront Requests: {profile['cloudfront_requests']}")
         print(f"API Gateway Requests: {profile['apigateway_requests']}")
+        print(f"ALB Bytes: {profile['alb_bytes']:,}")
+        print(f"CloudFront Bytes: {profile['cloudfront_bytes']:,}")
+        print(f"API Gateway Bytes: {profile['apigateway_bytes']:,}")
 
         print("-" * 80)
 
@@ -476,6 +584,11 @@ if __name__ == "__main__":
         totals['alb_requests'] +
         totals['cloudfront_requests'] +
         totals['apigateway_requests']
+    )
+    total_bytes = (
+        totals['alb_bytes'] +
+        totals['cloudfront_bytes'] +
+        totals['apigateway_bytes']
     )
 
     print("\nTotal infrastructure metrics across all accounts:")
@@ -501,8 +614,12 @@ if __name__ == "__main__":
     print(f"Total RDS connections: {round(totals['rds_connections'], 2)}")
     print(f"Total database instances (all database services): {total_database_instances}")
 
-    print("\nRequest Metrics (monthly average):")
+    print("\nRequest Metrics:")
     print(f"Total ALB Requests: {round(totals['alb_requests'], 2):,}")
     print(f"Total CloudFront Requests: {round(totals['cloudfront_requests'], 2):,}")
     print(f"Total API Gateway Requests: {round(totals['apigateway_requests'], 2):,}")
     print(f"Total Requests (all services): {round(total_requests, 2):,}")
+    print(f"Total ALB Bytes: {round(totals['alb_bytes'], 2):,}")
+    print(f"Total CloudFront Bytes: {round(totals['cloudfront_bytes'], 2):,}")
+    print(f"Total API Gateway Bytes: {round(totals['apigateway_bytes'], 2):,}")
+    print(f"Total Bytes (all services): {round(total_bytes, 2):,}")
