@@ -179,10 +179,33 @@ def get_lambda_function_count(clients):
     return len(functions)
 
 
+def get_lambda_invocations(clients):
+    """Get average monthly Lambda invocations for the last 12 months"""
+    end_time = datetime.now(timezone.utc)
+    start_time = end_time - timedelta(days=365)
+
+    response = clients['cloudwatch'].get_metric_statistics(
+        Namespace='AWS/Lambda',
+        MetricName='Invocations',
+        Dimensions=[],
+        StartTime=start_time,
+        EndTime=end_time,
+        Period=2592000,  # 30 dias em segundos
+        Statistics=['Sum']
+    )
+
+    if not response['Datapoints']:
+        return 0
+
+    monthly_sums = [point['Sum'] for point in response['Datapoints']]
+    return round(sum(monthly_sums) / len(monthly_sums), 2) if monthly_sums else 0
+
+
 def get_lambda_metrics(clients):
     """Collect metrics related to Lambda functions"""
     return {
-        'lambda_functions': get_lambda_function_count(clients)
+        'lambda_functions': get_lambda_function_count(clients),
+        'lambda_invocations': get_lambda_invocations(clients)
     }
 
 
@@ -540,6 +563,7 @@ if __name__ == "__main__":
         'ecs_running_tasks': 0,
         'ecs_created_tasks': 0,
         'lambda_functions': 0,
+        'lambda_invocations': 0,
         'rds_instances': 0,
         'documentdb_instances': 0,
         'neptune_instances': 0,
@@ -570,6 +594,7 @@ if __name__ == "__main__":
 
         print("\nLambda Resources:")
         print(f"Lambda Functions: {format_number(profile['lambda_functions'])}")
+        print(f"Lambda Invocations: {format_number(profile['lambda_invocations'])}")
 
         print("\nDatabase Resources:")
         print(f"RDS instances: {format_number(profile['rds_instances'])}")
@@ -579,7 +604,7 @@ if __name__ == "__main__":
         print(f"MemoryDB instances: {format_number(profile['memorydb_instances'])}")
         print(f"RDS connections: {format_number(profile['rds_connections'])}")
 
-        print("\nRequest Metrics (monthly average):")
+        print("\nRequest Metrics:")
         print(f"ALB Requests: {format_number(profile['alb_requests'])}")
         print(f"CloudFront Requests: {format_number(profile['cloudfront_requests'])}")
         print(f"API Gateway Requests: {format_number(profile['apigateway_requests'])}")
@@ -632,6 +657,7 @@ if __name__ == "__main__":
 
     print("\nLambda Resources:")
     print(f"Total Lambda Functions: {format_number(totals['lambda_functions'])}")
+    print(f"Total Lambda Invocations: {format_number(totals['lambda_invocations'])}")
 
     print("\nDatabase Resources:")
     print(f"Total RDS instances: {format_number(totals['rds_instances'])}")
