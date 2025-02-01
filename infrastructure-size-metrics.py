@@ -3,6 +3,7 @@ import boto3
 import os
 from datetime import datetime, timedelta, timezone
 from read_profiles import generate_basic_info, read_profiles_from_csv
+from number_format import format_number, format_bytes
 
 
 parser = argparse.ArgumentParser(description='Get information about AWS infrastructure size.')
@@ -555,12 +556,12 @@ if __name__ == "__main__":
         print(f"RDS connections: {profile['rds_connections']}")
 
         print("\nRequest Metrics (monthly average):")
-        print(f"ALB Requests: {profile['alb_requests']}")
-        print(f"CloudFront Requests: {profile['cloudfront_requests']}")
-        print(f"API Gateway Requests: {profile['apigateway_requests']}")
-        print(f"ALB Bytes: {profile['alb_bytes']:,}")
-        print(f"CloudFront Bytes: {profile['cloudfront_bytes']:,}")
-        print(f"API Gateway Bytes: {profile['apigateway_bytes']:,}")
+        print(f"ALB Requests: {format_number(profile['alb_requests'])}")
+        print(f"CloudFront Requests: {format_number(profile['cloudfront_requests'])}")
+        print(f"API Gateway Requests: {format_number(profile['apigateway_requests'])}")
+        print(f"ALB Bytes: {format_bytes(profile['alb_bytes'])}")
+        print(f"CloudFront Bytes: {format_bytes(profile['cloudfront_bytes'])}")
+        print(f"API Gateway Bytes: {format_bytes(profile['apigateway_bytes'])}")
 
         print("-" * 80)
 
@@ -615,11 +616,11 @@ if __name__ == "__main__":
     print(f"Total database instances (all database services): {total_database_instances}")
 
     print("\nRequest Metrics:")
-    print(f"Total ALB Requests: {round(totals['alb_requests'], 2):,}")
-    print(f"Total CloudFront Requests: {round(totals['cloudfront_requests'], 2):,}")
-    print(f"Total API Gateway Requests: {round(totals['apigateway_requests'], 2):,}")
-    print(f"Total Requests (all services): {round(total_requests, 2):,}")
-    print(f"Total ALB Bytes: {round(totals['alb_bytes'], 2):,}")
-    print(f"Total CloudFront Bytes: {round(totals['cloudfront_bytes'], 2):,}")
-    print(f"Total API Gateway Bytes: {round(totals['apigateway_bytes'], 2):,}")
-    print(f"Total Bytes (all services): {round(total_bytes, 2):,}")
+    print(f"Total ALB Requests: {format_number(totals['alb_requests'])}")
+    print(f"Total CloudFront Requests: {format_number(totals['cloudfront_requests'])}")
+    print(f"Total API Gateway Requests: {format_number(totals['apigateway_requests'])}")
+    print(f"Total Requests (all services): {format_number(total_requests)}")
+    print(f"Total ALB Bytes: {format_bytes(totals['alb_bytes'])}")
+    print(f"Total CloudFront Bytes: {format_bytes(totals['cloudfront_bytes'])}")
+    print(f"Total API Gateway Bytes: {format_bytes(totals['apigateway_bytes'])}")
+    print(f"Total Bytes (all services): {format_bytes(total_bytes)}")
