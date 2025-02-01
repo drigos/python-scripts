@@ -99,7 +99,7 @@ def get_compute_metrics(clients):
     }
 
 
-def get_ecs_running_tasks(clients):
+def get_ecs_running_tasks_count(clients):
     total_tasks = 0
 
     try:
@@ -133,7 +133,7 @@ def get_ecs_running_tasks(clients):
         return 0
 
 
-def get_ecs_created_tasks(clients):
+def get_ecs_created_tasks_count(clients):
     """Get average number of created tasks for the last 12 months"""
     end_time = datetime.now(timezone.utc)
     start_time = end_time - timedelta(days=365)
@@ -163,12 +163,12 @@ def get_ecs_created_tasks(clients):
 def get_container_metrics(clients):
     """Collect current container count for container services"""
     return {
-        'ecs_running_tasks': get_ecs_running_tasks(clients),
-        'ecs_created_tasks': get_ecs_created_tasks(clients)
+        'ecs_running_tasks': get_ecs_running_tasks_count(clients),
+        'ecs_created_tasks': get_ecs_created_tasks_count(clients)
     }
 
 
-def get_lambda_function_count(clients):
+def get_lambda_functions_count(clients):
     """Get total number of Lambda functions"""
     functions = []
     paginator = clients['lambda'].get_paginator('list_functions')
@@ -204,12 +204,12 @@ def get_lambda_invocations(clients):
 def get_lambda_metrics(clients):
     """Collect metrics related to Lambda functions"""
     return {
-        'lambda_functions': get_lambda_function_count(clients),
+        'lambda_functions': get_lambda_functions_count(clients),
         'lambda_invocations': get_lambda_invocations(clients)
     }
 
 
-def get_rds_instance_count(clients):
+def get_rds_instances_count(clients):
     instances = clients['rds'].describe_db_instances()['DBInstances']
     # Filtrar apenas instâncias RDS (mysql, postgres, oracle, sqlserver, mariadb)
     rds_instances = [
@@ -219,7 +219,7 @@ def get_rds_instance_count(clients):
     return len(rds_instances)
 
 
-def get_documentdb_instance_count(clients):
+def get_documentdb_instances_count(clients):
     try:
         instances = clients['rds'].describe_db_instances()['DBInstances']
         # Filtrar apenas instâncias DocumentDB
@@ -233,7 +233,7 @@ def get_documentdb_instance_count(clients):
         return 0
 
 
-def get_neptune_instance_count(clients):
+def get_neptune_instances_count(clients):
     try:
         instances = clients['rds'].describe_db_instances()['DBInstances']
         # Filtrar apenas instâncias Neptune
@@ -247,12 +247,12 @@ def get_neptune_instance_count(clients):
         return 0
 
 
-def get_elasticache_instance_count(clients):
+def get_elasticache_instances_count(clients):
     clusters = clients['elasticache'].describe_cache_clusters()['CacheClusters']
     return len(clusters)
 
 
-def get_memorydb_instance_count(clients):
+def get_memorydb_instances_count(clients):
     try:
         clusters = clients['memorydb'].describe_clusters()['Clusters']
         return len(clusters)
@@ -285,11 +285,11 @@ def get_rds_connections(clients):
 def get_database_metrics(clients):
     """Collect current instance count and connection metrics for all managed database services"""
     return {
-        'rds_instances': get_rds_instance_count(clients),
-        'documentdb_instances': get_documentdb_instance_count(clients),
-        'neptune_instances': get_neptune_instance_count(clients),
-        'elasticache_instances': get_elasticache_instance_count(clients),
-        'memorydb_instances': get_memorydb_instance_count(clients),
+        'rds_instances': get_rds_instances_count(clients),
+        'documentdb_instances': get_documentdb_instances_count(clients),
+        'neptune_instances': get_neptune_instances_count(clients),
+        'elasticache_instances': get_elasticache_instances_count(clients),
+        'memorydb_instances': get_memorydb_instances_count(clients),
         'rds_connections': get_rds_connections(clients)
     }
 
