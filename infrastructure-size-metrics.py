@@ -168,6 +168,24 @@ def get_container_metrics(clients):
     }
 
 
+def get_lambda_function_count(clients):
+    """Get total number of Lambda functions"""
+    functions = []
+    paginator = clients['lambda'].get_paginator('list_functions')
+
+    for page in paginator.paginate():
+        functions.extend(page['Functions'])
+
+    return len(functions)
+
+
+def get_lambda_metrics(clients):
+    """Collect metrics related to Lambda functions"""
+    return {
+        'lambda_functions': get_lambda_function_count(clients)
+    }
+
+
 def get_rds_instance_count(clients):
     instances = clients['rds'].describe_db_instances()['DBInstances']
     # Filtrar apenas instâncias RDS (mysql, postgres, oracle, sqlserver, mariadb)
@@ -478,7 +496,8 @@ def get_aws_clients(session):
         'elasticache': session.client('elasticache'),
         'memorydb': session.client('memorydb'),
         'cloudfront': session.client('cloudfront'),
-        'elbv2': session.client('elbv2')
+        'elbv2': session.client('elbv2'),
+        'lambda': session.client('lambda')
     }
 
 
@@ -497,6 +516,7 @@ def get_aws_infrastructure_size_information(profiles_file):
             **basic_info,
             **get_compute_metrics(clients),
             **get_container_metrics(clients),
+            **get_lambda_metrics(clients),
             **get_database_metrics(clients),
             **get_request_metrics(clients)
         })
@@ -519,6 +539,7 @@ if __name__ == "__main__":
         'fargate_spot_vcpu': 0,
         'ecs_running_tasks': 0,
         'ecs_created_tasks': 0,
+        'lambda_functions': 0,
         'rds_instances': 0,
         'documentdb_instances': 0,
         'neptune_instances': 0,
@@ -546,6 +567,9 @@ if __name__ == "__main__":
         print("\nContainer Resources:")
         print(f"ECS running tasks: {format_number(profile['ecs_running_tasks'])}")
         print(f"ECS created tasks: {format_number(profile['ecs_created_tasks'])}")
+
+        print("\nLambda Resources:")
+        print(f"Lambda Functions: {format_number(profile['lambda_functions'])}")
 
         print("\nDatabase Resources:")
         print(f"RDS instances: {format_number(profile['rds_instances'])}")
@@ -605,6 +629,9 @@ if __name__ == "__main__":
     print("\nContainer Resources:")
     print(f"Total ECS running tasks: {format_number(totals['ecs_running_tasks'])}")
     print(f"Total ECS created tasks: {format_number(totals['ecs_created_tasks'])}")
+
+    print("\nLambda Resources:")
+    print(f"Total Lambda Functions: {format_number(totals['lambda_functions'])}")
 
     print("\nDatabase Resources:")
     print(f"Total RDS instances: {format_number(totals['rds_instances'])}")
