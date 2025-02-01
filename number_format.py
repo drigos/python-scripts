@@ -1,5 +1,4 @@
 def format_number(number):
-    """Format large numbers to K (thousands), M (millions), B (billions), T (trillions)"""
     if number == 0:
         return "0"
     
@@ -9,11 +8,10 @@ def format_number(number):
         number /= 1000.0
     
     # Add decimal places if we've divided
-    return f"{number:,.1f}{['', 'K', 'M', 'B', 'T'][magnitude]}" if magnitude > 0 else f"{number:,.0f}"
+    return f"{number:,.1f}{['', 'k', 'M', 'G', 'T', 'P', 'E'][magnitude]}" if magnitude > 0 else f"{number:,.0f}"
 
 
 def format_bytes(bytes):
-    """Format bytes to binary units (KiB, MiB, GiB, TiB, PiB, EiB)"""
     if bytes == 0:
         return "0 B"
     
