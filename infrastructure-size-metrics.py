@@ -252,15 +252,130 @@ def get_database_metrics(clients):
     }
 
 
+def get_alb_requests(clients):
+    """Get average monthly requests for ALBs"""
+    end_time = datetime.now(timezone.utc)
+    start_time = end_time - timedelta(days=365)
+    total_requests = 0
+
+    # Listar todos os ALBs
+    paginator = clients['elbv2'].get_paginator('describe_load_balancers')
+    for page in paginator.paginate():
+        for lb in page['LoadBalancers']:
+            if lb['Type'] != 'application':
+                continue
+
+            # Extrair a parte final do ARN para usar como dimensão
+            lb_dimension = '/'.join(lb['LoadBalancerArn'].split('/')[-3:])
+
+            response = clients['cloudwatch'].get_metric_statistics(
+                Namespace='AWS/ApplicationELB',
+                MetricName='RequestCount',
+                Dimensions=[
+                    {
+                        'Name': 'LoadBalancer',
+                        'Value': lb_dimension
+                    }
+                ],
+                StartTime=start_time,
+                EndTime=end_time,
+                Period=2592000,  # 30 dias em segundos
+                Statistics=['Sum']
+            )
+
+            if not response['Datapoints']:
+                continue
+
+            monthly_sums = [point['Sum'] for point in response['Datapoints']]
+            total_requests += sum(monthly_sums) / len(monthly_sums) if monthly_sums else 0
+
+    return round(total_requests, 2)
+
+
+def get_cloudfront_requests(clients):
+    """Get average monthly requests for CloudFront from us-east-1 region"""
+    end_time = datetime.now(timezone.utc)
+    start_time = end_time - timedelta(days=365)
+    total_requests = 0
+
+    # Criar um client específico para CloudWatch na região us-east-1
+    cloudwatch_global = clients['session'].client('cloudwatch', region_name='us-east-1')
+
+    # Listar todas as distribuições
+    paginator = clients['cloudfront'].get_paginator('list_distributions')
+    for page in paginator.paginate():
+        for distribution in page['DistributionList'].get('Items', []):
+            response = cloudwatch_global.get_metric_statistics(
+                Namespace='AWS/CloudFront',
+                MetricName='Requests',
+                Dimensions=[
+                    {
+                        'Name': 'DistributionId',
+                        'Value': distribution['Id']
+                    },
+                    {
+                        'Name': 'Region',
+                        'Value': 'Global'
+                    }
+                ],
+                StartTime=start_time,
+                EndTime=end_time,
+                Period=2592000,  # 30 dias em segundos
+                Statistics=['Sum']
+            )
+
+            if not response['Datapoints']:
+                continue
+
+            monthly_sums = [point['Sum'] for point in response['Datapoints']]
+            total_requests += sum(monthly_sums) / len(monthly_sums) if monthly_sums else 0
+
+    return round(total_requests, 2)
+
+
+def get_apigateway_requests(clients):
+    """Get average monthly requests for API Gateway"""
+    end_time = datetime.now(timezone.utc)
+    start_time = end_time - timedelta(days=365)
+
+    response = clients['cloudwatch'].get_metric_statistics(
+        Namespace='AWS/ApiGateway',
+        MetricName='Count',
+        Dimensions=[],
+        StartTime=start_time,
+        EndTime=end_time,
+        Period=2592000,
+        Statistics=['Sum']
+    )
+
+    if not response['Datapoints']:
+        return 0
+
+    monthly_sums = [point['Sum'] for point in response['Datapoints']]
+    return round(sum(monthly_sums) / len(monthly_sums), 2) if monthly_sums else 0
+
+
+def get_request_metrics(clients):
+    """Collect average monthly requests for all entry points"""
+    return {
+        'alb_requests': get_alb_requests(clients),
+        'cloudfront_requests': get_cloudfront_requests(clients),
+        'apigateway_requests': get_apigateway_requests(clients)
+    }
+
+
 def get_aws_clients(session):
     """Create all necessary AWS clients"""
     return {
+        'session': session,
         'ec2': session.client('ec2'),
         'cloudwatch': session.client('cloudwatch'),
         'ecs': session.client('ecs'),
         'rds': session.client('rds'),
         'elasticache': session.client('elasticache'),
-        'memorydb': session.client('memorydb')
+        'memorydb': session.client('memorydb'),
+        'cloudfront': session.client('cloudfront'),
+        'elbv2': session.client('elbv2')
     }
 
 
@@ -279,7 +394,8 @@ def get_aws_infrastructure_size_information(profiles_file):
             **basic_info,
             **get_compute_metrics(clients),
             **get_container_metrics(clients),
-            **get_database_metrics(clients)
+            **get_database_metrics(clients),
+            **get_request_metrics(clients)
         })
 
     return counts_by_profile
@@ -305,7 +421,10 @@ if __name__ == "__main__":
         'neptune_instances': 0,
         'elasticache_instances': 0,
         'memorydb_instances': 0,
-        'rds_connections': 0
+        'rds_connections': 0,
+        'alb_requests': 0,
+        'cloudfront_requests': 0,
+        'apigateway_requests': 0
     }
     
     for profile in counts_by_profile:
@@ -330,6 +449,11 @@ if __name__ == "__main__":
         print(f"MemoryDB instances: {profile['memorydb_instances']}")
         print(f"RDS connections: {profile['rds_connections']}")
 
+        print("\nRequest Metrics (monthly average):")
+        print(f"ALB Requests: {profile['alb_requests']}")
+        print(f"CloudFront Requests: {profile['cloudfront_requests']}")
+        print(f"API Gateway Requests: {profile['apigateway_requests']}")
+
         print("-" * 80)
 
         for metric in totals.keys():
@@ -347,6 +471,11 @@ if __name__ == "__main__":
         totals['neptune_instances'] +
         totals['elasticache_instances'] +
         totals['memorydb_instances']
+    )
+    total_requests = (
+        totals['alb_requests'] +
+        totals['cloudfront_requests'] +
+        totals['apigateway_requests']
     )
 
     print("\nTotal infrastructure metrics across all accounts:")
@@ -371,3 +500,9 @@ if __name__ == "__main__":
     print(f"Total MemoryDB instances: {totals['memorydb_instances']}")
     print(f"Total RDS connections: {round(totals['rds_connections'], 2)}")
     print(f"Total database instances (all database services): {total_database_instances}")
+
+    print("\nRequest Metrics (monthly average):")
+    print(f"Total ALB Requests: {round(totals['alb_requests'], 2):,}")
+    print(f"Total CloudFront Requests: {round(totals['cloudfront_requests'], 2):,}")
+    print(f"Total API Gateway Requests: {round(totals['apigateway_requests'], 2):,}")
+    print(f"Total Requests (all services): {round(total_requests, 2):,}")
