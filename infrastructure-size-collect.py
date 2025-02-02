@@ -1,20 +1,20 @@
 import argparse
 import boto3
+import csv
 import os
 from datetime import datetime, timedelta, timezone
 from read_profiles import generate_basic_info, read_profiles_from_csv
-from number_format import format_number, format_bytes
-from tabulate import tabulate
-from collections import defaultdict
 
-
-parser = argparse.ArgumentParser(description='Get information about AWS infrastructure size.')
+parser = argparse.ArgumentParser(description='Collect AWS infrastructure size information.')
 parser.add_argument('--input-file', default='workspace/aws-profiles.csv',
-                    help='Input CSV file. Default: workspace/aws-profiles.csv')
+                    help='Input CSV file with AWS profiles. Default: workspace/aws-profiles.csv')
+parser.add_argument('--output-file', default='workspace/infrastructure-size.csv',
+                    help='Output CSV file. Default: workspace/infrastructure-size.csv')
 
 args = parser.parse_args()
 
 input_csv_filepath = os.path.expanduser(args.input_file)
+output_csv_filepath = os.path.expanduser(args.output_file)
 
 
 def get_ec2_running_instances_count(clients):
@@ -91,6 +91,14 @@ def get_vcpu_usage(clients, service, purchase_type='OnDemand'):
 
 
 def get_compute_metrics(clients):
+    # return {
+    #     'ec2_running_instances': 0,
+    #     'ec2_created_instances': 0,
+    #     'ec2_ondemand_vcpu': 0,
+    #     'ec2_spot_vcpu': 0,
+    #     'fargate_ondemand_vcpu': 0,
+    #     'fargate_spot_vcpu': 0
+    # }
     return {
         'ec2_running_instances': get_ec2_running_instances_count(clients),
         'ec2_created_instances': get_ec2_created_instances_count(clients),
@@ -164,6 +172,10 @@ def get_ecs_created_tasks_count(clients):
 
 def get_container_metrics(clients):
     """Collect current container count for container services"""
+    # return {
+    #     'ecs_running_tasks': 0,
+    #     'ecs_created_tasks': 0
+    # }
     return {
         'ecs_running_tasks': get_ecs_running_tasks_count(clients),
         'ecs_created_tasks': get_ecs_created_tasks_count(clients)
@@ -205,6 +217,10 @@ def get_lambda_invocations(clients):
 
 def get_lambda_metrics(clients):
     """Collect metrics related to Lambda functions"""
+    # return {
+    #     'lambda_functions': 0,
+    #     'lambda_invocations': 0
+    # }
     return {
         'lambda_functions': get_lambda_functions_count(clients),
         'lambda_invocations': get_lambda_invocations(clients)
@@ -286,6 +302,14 @@ def get_rds_connections(clients):
 
 def get_database_metrics(clients):
     """Collect current instance count and connection metrics for all managed database services"""
+    # return {
+    #     'rds_instances': 0,
+    #     'documentdb_instances': 0,
+    #     'neptune_instances': 0,
+    #     'elasticache_instances': 0,
+    #     'memorydb_instances': 0,
+    #     'rds_connections': 0
+    # }
     return {
         'rds_instances': get_rds_instances_count(clients),
         'documentdb_instances': get_documentdb_instances_count(clients),
@@ -500,6 +524,14 @@ def get_apigateway_bytes(clients):
 
 def get_request_metrics(clients):
     """Collect average monthly requests and bytes for all entry points"""
+    # return {
+    #     'alb_requests': 0,
+    #     'cloudfront_requests': 0,
+    #     'apigateway_requests': 0,
+    #     'alb_bytes': 0,
+    #     'cloudfront_bytes': 0,
+    #     'apigateway_bytes': 0
+    # }
     return {
         'alb_requests': get_alb_requests(clients),
         'cloudfront_requests': get_cloudfront_requests(clients),
@@ -526,239 +558,39 @@ def get_aws_clients(session):
     }
 
 
-def get_aws_infrastructure_size_information(profiles):
-    counts_by_profile = []
+def collect_infrastructure_size_information():
+    profiles = read_profiles_from_csv(input_csv_filepath)
+    
     for profile_info in profiles:
         session = boto3.Session(profile_name=profile_info['profile_name'])
         clients = get_aws_clients(session)
 
         print(f"Scanning profile: {profile_info['profile_name']}")
-        basic_info = generate_basic_info(profile_info)
-        
-        counts_by_profile.append({
-            **basic_info,
+
+        metrics = {
+            **generate_basic_info(profile_info),
             **get_compute_metrics(clients),
             **get_container_metrics(clients),
             **get_lambda_metrics(clients),
             **get_database_metrics(clients),
             **get_request_metrics(clients)
-        })
+        }
 
-    return counts_by_profile
+        # Salvar imediatamente após coletar cada perfil
+        fieldnames = metrics.keys()
+        file_exists = os.path.exists(output_csv_filepath)
+
+        with open(output_csv_filepath, mode='a', newline='') as csvfile:
+            writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
+            if not file_exists:
+                writer.writeheader()
+            writer.writerow(metrics)
 
 
 if __name__ == "__main__":
-    profiles = read_profiles_from_csv(input_csv_filepath)
-    counts_by_profile = get_aws_infrastructure_size_information(profiles)
-
-    print("\nInfrastructure metrics by account:")
-    print("-" * 80)
-
-    for profile in counts_by_profile:
-        print(f"\n{profile['profile_prefix']}: {profile['account_id']} ({profile['profile_name']})")
-        print("\nCompute Resources:")
-        print(f"EC2 running instances: {format_number(profile['ec2_running_instances'])}")
-        print(f"EC2 created instances: {format_number(profile['ec2_created_instances'])}")
-        print(f"EC2 On-Demand vCPUs: {format_number(profile['ec2_ondemand_vcpu'])}")
-        print(f"EC2 Spot vCPUs: {format_number(profile['ec2_spot_vcpu'])}")
-        print(f"Fargate On-Demand vCPUs: {format_number(profile['fargate_ondemand_vcpu'])}")
-        print(f"Fargate Spot vCPUs: {format_number(profile['fargate_spot_vcpu'])}")
-
-        print("\nContainer Resources:")
-        print(f"ECS running tasks: {format_number(profile['ecs_running_tasks'])}")
-        print(f"ECS created tasks: {format_number(profile['ecs_created_tasks'])}")
-
-        print("\nLambda Resources:")
-        print(f"Lambda Functions: {format_number(profile['lambda_functions'])}")
-        print(f"Lambda Invocations: {format_number(profile['lambda_invocations'])}")
-
-        print("\nDatabase Resources:")
-        print(f"RDS instances: {format_number(profile['rds_instances'])}")
-        print(f"DocumentDB instances: {format_number(profile['documentdb_instances'])}")
-        print(f"Neptune instances: {format_number(profile['neptune_instances'])}")
-        print(f"ElastiCache instances: {format_number(profile['elasticache_instances'])}")
-        print(f"MemoryDB instances: {format_number(profile['memorydb_instances'])}")
-        print(f"RDS connections: {format_number(profile['rds_connections'])}")
-
-        print("\nRequest Metrics:")
-        print(f"ALB Requests: {format_number(profile['alb_requests'])}")
-        print(f"CloudFront Requests: {format_number(profile['cloudfront_requests'])}")
-        print(f"API Gateway Requests: {format_number(profile['apigateway_requests'])}")
-        print(f"ALB Bytes: {format_bytes(profile['alb_bytes'])}")
-        print(f"CloudFront Bytes: {format_bytes(profile['cloudfront_bytes'])}")
-        print(f"API Gateway Bytes: {format_bytes(profile['apigateway_bytes'])}")
-
-        print()
-        print("-" * 80)
-
-    # Agrupar métricas por profile_prefix
-    prefix_metrics = defaultdict(lambda: defaultdict(float))
-    basic_information_keys = generate_basic_info(profiles[0]).keys()
-    for profile in counts_by_profile:
-        prefix = profile['profile_prefix']
-        for metric, value in profile.items():
-            if metric not in basic_information_keys:
-                prefix_metrics[prefix][metric] += value
-
-    # Preparar cabeçalhos das tabelas
-    compute_headers = ['Prefix', 'EC2 Running', 'EC2 Created', 'EC2 On-Demand vCPUs', 'EC2 Spot vCPUs', 
-                      'Fargate On-Demand vCPUs', 'Fargate Spot vCPUs', 'Total vCPUs']
-    compute_table = []
-
-    container_headers = ['Prefix', 'ECS Running Tasks', 'ECS Created Tasks']
-    container_table = []
-
-    lambda_headers = ['Prefix', 'Lambda Functions', 'Lambda Invocations']
-    lambda_table = []
-
-    database_headers = ['Prefix', 'RDS', 'DocumentDB', 'Neptune', 'ElastiCache', 'MemoryDB', 
-                       'RDS Connections', 'Total Instances']
-    database_table = []
-
-    requests_headers = ['Prefix', 'ALB Reqs', 'CF Reqs', 'APIGW Reqs', 'Total Reqs',
-                       'ALB Bytes', 'CF Bytes', 'APIGW Bytes', 'Total Bytes']
-    requests_table = []
-
-    total_row = defaultdict(float)
-
-    for prefix, metrics in prefix_metrics.items():
-        # Calcular totais por prefixo
-        vcpu_total = (metrics['ec2_ondemand_vcpu'] + metrics['ec2_spot_vcpu'] + 
-                     metrics['fargate_ondemand_vcpu'] + metrics['fargate_spot_vcpu'])
-        db_total = (metrics['rds_instances'] + metrics['documentdb_instances'] + 
-                   metrics['neptune_instances'] + metrics['elasticache_instances'] + 
-                   metrics['memorydb_instances'])
-        req_total = (metrics['alb_requests'] + metrics['cloudfront_requests'] + 
-                    metrics['apigateway_requests'])
-        bytes_total = (metrics['alb_bytes'] + metrics['cloudfront_bytes'] + 
-                      metrics['apigateway_bytes'])
-
-        # Compute metrics row
-        compute_table.append([
-            prefix,
-            format_number(metrics['ec2_running_instances']),
-            format_number(metrics['ec2_created_instances']),
-            format_number(metrics['ec2_ondemand_vcpu']),
-            format_number(metrics['ec2_spot_vcpu']),
-            format_number(metrics['fargate_ondemand_vcpu']),
-            format_number(metrics['fargate_spot_vcpu']),
-            format_number(vcpu_total)
-        ])
-
-        # Container metrics row
-        container_table.append([
-            prefix,
-            format_number(metrics['ecs_running_tasks']),
-            format_number(metrics['ecs_created_tasks'])
-        ])
-
-        # Lambda metrics row
-        lambda_table.append([
-            prefix,
-            format_number(metrics['lambda_functions']),
-            format_number(metrics['lambda_invocations'])
-        ])
-
-        # Database metrics row
-        database_table.append([
-            prefix,
-            format_number(metrics['rds_instances']),
-            format_number(metrics['documentdb_instances']),
-            format_number(metrics['neptune_instances']),
-            format_number(metrics['elasticache_instances']),
-            format_number(metrics['memorydb_instances']),
-            format_number(metrics['rds_connections']),
-            format_number(db_total)
-        ])
-
-        # Request metrics row
-        requests_table.append([
-            prefix,
-            format_number(metrics['alb_requests']),
-            format_number(metrics['cloudfront_requests']),
-            format_number(metrics['apigateway_requests']),
-            format_number(req_total),
-            format_bytes(metrics['alb_bytes']),
-            format_bytes(metrics['cloudfront_bytes']),
-            format_bytes(metrics['apigateway_bytes']),
-            format_bytes(bytes_total)
-        ])
-
-        # Acumular totais
-        for key, value in metrics.items():
-            total_row[key] += value
-
-    # Adicionar linha de totais em cada tabela
-    total_vcpus = (total_row['ec2_ondemand_vcpu'] + total_row['ec2_spot_vcpu'] +
-                   total_row['fargate_ondemand_vcpu'] + total_row['fargate_spot_vcpu'])
-    compute_table.append([
-        'TOTAL',
-        format_number(total_row['ec2_running_instances']),
-        format_number(total_row['ec2_created_instances']),
-        format_number(total_row['ec2_ondemand_vcpu']),
-        format_number(total_row['ec2_spot_vcpu']),
-        format_number(total_row['fargate_ondemand_vcpu']),
-        format_number(total_row['fargate_spot_vcpu']),
-        format_number(total_vcpus)
-    ])
-
-    container_table.append([
-        'TOTAL',
-        format_number(total_row['ecs_running_tasks']),
-        format_number(total_row['ecs_created_tasks'])
-    ])
-
-    lambda_table.append([
-        'TOTAL',
-        format_number(total_row['lambda_functions']),
-        format_number(total_row['lambda_invocations'])
-    ])
-
-    total_db = (total_row['rds_instances'] + total_row['documentdb_instances'] +
-                total_row['neptune_instances'] + total_row['elasticache_instances'] +
-                total_row['memorydb_instances'])
-    database_table.append([
-        'TOTAL',
-        format_number(total_row['rds_instances']),
-        format_number(total_row['documentdb_instances']),
-        format_number(total_row['neptune_instances']),
-        format_number(total_row['elasticache_instances']),
-        format_number(total_row['memorydb_instances']),
-        format_number(total_row['rds_connections']),
-        format_number(total_db)
-    ])
-
-    total_requests = (total_row['alb_requests'] + total_row['cloudfront_requests'] +
-                     total_row['apigateway_requests'])
-    total_bytes = (total_row['alb_bytes'] + total_row['cloudfront_bytes'] +
-                  total_row['apigateway_bytes'])
-    requests_table.append([
-        'TOTAL',
-        format_number(total_row['alb_requests']),
-        format_number(total_row['cloudfront_requests']),
-        format_number(total_row['apigateway_requests']),
-        format_number(total_requests),
-        format_bytes(total_row['alb_bytes']),
-        format_bytes(total_row['cloudfront_bytes']),
-        format_bytes(total_row['apigateway_bytes']),
-        format_bytes(total_bytes)
-    ])
-
-    # Imprimir tabelas
-    print("\nInfrastructure metrics by profile prefix")
-    print("-" * 80)
-
-    print("\nCompute Resources:")
-    print(tabulate(compute_table, headers=compute_headers, tablefmt='grid', stralign='right'))
-
-    print("\nContainer Resources:")
-    print(tabulate(container_table, headers=container_headers, tablefmt='grid', stralign='right'))
-
-    print("\nLambda Resources:")
-    print(tabulate(lambda_table, headers=lambda_headers, tablefmt='grid', stralign='right'))
-
-    print("\nDatabase Resources:")
-    print(tabulate(database_table, headers=database_headers, tablefmt='grid', stralign='right'))
-
-    print("\nRequest Metrics (monthly average):")
-    print(tabulate(requests_table, headers=requests_headers, tablefmt='grid', stralign='right'))
+    # Remover arquivo existente se houver
+    if os.path.exists(output_csv_filepath):
+        os.remove(output_csv_filepath)
+        
+    collect_infrastructure_size_information()
+    print(f"\nResults saved to: {output_csv_filepath}")
