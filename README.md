@@ -24,20 +24,12 @@ With this script, you can create a AWS CLI configuration file writing just a few
 
 It's useful define standard profiles names, like slugs for each AWS account. This slugs can be used in other parts of the infrastructure, like Pulumi or Terraform.
 
-### waf-coverage-get-info.py
+### waf_coverage
 
-This script will get informations from entrypoints like CloudFront, ELB, API Gateway and check if they are protected by WAF. Each of this entrypoints will have specific properties to indicate version, type, if it's private or public, etc. All of this entrypoints will have the following properties:
+Measures AWS WAF coverage across accounts and regions for every resource type WAFv2 protects, and checks each WebACL against an opinionated rule pipeline: allow rules that skip protections, missing baseline rules, rules in Count, oversize handling, logging, Bot Control conditions, text transformation hardening, and load balancers reachable around CloudFront. It replaces `waf-coverage-collect.py` and `waf-coverage-analyze.py`. See [waf_coverage/README.md](waf_coverage/README.md).
 
-- SSO session name: this can indicate the AWS Organization
-- Profile prefix: this can indicate some logicial separation, like environment (dev, stage, prod) ou business unit
-- Profile name: this can indicate the AWS account in a more human readable way
-- Account ID: this indicate the AWS account
-- Associated WAF: this indicate if the entrypoint is protected by WAF and which is the WAF name
-- WAF version: this indicate the WAF version
-- Marked as WAF ignore: this indicate if the entrypoint is marked as WAF ignore
-
-### waf-coverage-calculate.py
-
-This script will calculate the WAF coverage based on the informations from the `waf-coverage-get-info.py` script. The coverage will be calculated based on the number of entrypoints instead of the number of requests. The WAF is charged based on the number of requests, so add more entrypoints with low use will not increase the cost of the WAF and help to reduce the attack surface.
-
-The rules to calculate the coverage are opinionated and cannot be the best for all cases.
+```bash
+uv sync
+uv run python -m waf_coverage collect
+uv run python -m waf_coverage analyze
+```
