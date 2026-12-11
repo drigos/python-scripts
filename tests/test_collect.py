@@ -180,6 +180,38 @@ def test_metric_queries_and_window():
     assert label[2]["LabelNamespace"] == "awswaf:111122223333:webacl:acme:custom:rule" and label[2]["LabelName"] == "tag-x"
 
 
+def test_metric_queries_use_webacl_name_and_rule_metric_name():
+    # CloudWatch keys WebACL on the WebACL name and Rule on the rule's VisibilityConfig.MetricName.
+    acl = {"Name": "acme", "ARN": "arn:acl", "LabelNamespace": "awswaf:111122223333:webacl:acme:", "VisibilityConfig": {"MetricName": "template-metric"},
+           "Rules": [{"Name": "tag-x", "Action": {"Count": {}}, "RuleLabels": [{"Name": "custom:rule:tag-x"}], "VisibilityConfig": {"MetricName": "tag-x-metric"}, "Statement": {}}]}
+    queries = metrics.build_queries([{"web_acl": acl}], {}, {}, "us-east-1")
+    assert {q[2]["WebACL"] for q in queries} == {"acme"}
+    rule = {q[0]: q[2] for q in queries}[metrics.rule_key("arn:acl", "tag-x-metric", "CountedRequests")]
+    assert rule == {"WebACL": "acme", "Rule": "tag-x-metric", "Region": "us-east-1"}
+
+
+def test_metric_queries_include_managed_rules_in_count_by_default():
+    namespace = "awswaf:managed:aws:example-list"
+    described = {
+        "Rules": [{"Name": "DefaultCount", "Action": {"Count": {}}}, {"Name": "DefaultCountToBlock", "Action": {"Count": {}}},
+                  {"Name": "DefaultBlock", "Action": {"Block": {}}}, {"Name": "BlockToCount", "Action": {"Block": {}}}],
+        "AvailableLabels": [{"Name": f"{namespace}:{n}"} for n in ("DefaultCount", "DefaultCountToBlock", "DefaultBlock", "BlockToCount")],
+    }
+    managed = {"VendorName": "AWS", "Name": "ExampleList", "RuleActionOverrides": [
+        {"Name": "DefaultCountToBlock", "ActionToUse": {"Block": {}}}, {"Name": "BlockToCount", "ActionToUse": {"Count": {}}}]}
+    rule = {"Name": "ExampleList", "OverrideAction": {"None": {}}, "VisibilityConfig": {"MetricName": "ExampleList"},
+            "Statement": {"ManagedRuleGroupStatement": managed}}
+    acl = {"Name": "acme", "ARN": "arn:acl", "VisibilityConfig": {"MetricName": "acme"}, "Rules": [rule]}
+    catalogue = {wafv2.catalogue_key(managed): {"describe": described}}
+
+    def labels(acl: dict) -> set[str]:
+        return {q[2]["LabelName"] for q in metrics.build_queries([{"web_acl": acl}], catalogue, {}, None) if q[0].startswith("label|")}
+
+    assert labels(acl) == {"DefaultCount", "BlockToCount"}
+    rule["OverrideAction"] = {"Count": {}}
+    assert labels(acl) == {"DefaultCount", "DefaultCountToBlock", "DefaultBlock", "BlockToCount"}
+
+
 def test_registry_order():
     names = [s.name for s in REGIONAL_SERVICES]
     assert names.index("wafv2") < names.index("elbv2") < names.index("wafv2-lookups") < names.index("network") < names.index("metrics")

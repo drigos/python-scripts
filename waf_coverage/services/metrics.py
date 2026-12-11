@@ -1,7 +1,9 @@
 """CloudWatch AWS/WAFV2 metrics used as traffic evidence for proposed changes.
 
-Rule metrics use the WebACL and rule ``VisibilityConfig.MetricName`` values as dimensions (plus
-``Region`` for regional WebACLs). Label metrics split the label at its last colon into
+Rule metrics use the WebACL name and the rule ``VisibilityConfig.MetricName`` as dimensions (plus
+``Region`` for regional WebACLs). CloudWatch keys the ``WebACL`` dimension on the WebACL name, not on
+its ``VisibilityConfig.MetricName``; the two often differ when a WebACL was created from a template.
+Label metrics split the label at its last colon into
 ``LabelNamespace`` and ``LabelName``; ``AllowedRequests`` for a label added by a Count rule is the
 number of requests that carried the label and were still allowed, i.e. would have been blocked.
 """
@@ -48,10 +50,12 @@ def _count_labels(acl: dict[str, Any], catalogue: dict[str, Any], rule_groups: d
             described = (catalogue.get(catalogue_key(managed)) or {}).get("describe")
             by_rule = managed_rule_labels(described)
             group_count = "Count" in (rule.get("OverrideAction") or {})
-            counted = {o["Name"].lower() for o in managed.get("RuleActionOverrides", []) or [] if "Count" in o.get("ActionToUse", {})}
-            counted |= {e["Name"].lower() for e in managed.get("ExcludedRules", []) or []}
+            # Same precedence as ManagedInfo.effective: group Count, excluded, override, catalogue default.
+            defaults = {r["Name"].lower(): "Count" in (r.get("Action") or {}) for r in (described or {}).get("Rules", []) or []}
+            overrides = {o["Name"].lower(): "Count" in o.get("ActionToUse", {}) for o in managed.get("RuleActionOverrides", []) or []}
+            excluded = {e["Name"].lower() for e in managed.get("ExcludedRules", []) or []}
             for rule_name, label in by_rule.items():
-                if group_count or rule_name in counted:
+                if group_count or rule_name in excluded or overrides.get(rule_name, defaults.get(rule_name, False)):
                     labels.add(label)
             continue
         if "Count" in (rule.get("Action") or {}):
@@ -81,17 +85,17 @@ def build_queries(
         if not acl:
             continue
         acl_arn = acl["ARN"]
-        acl_metric = acl.get("VisibilityConfig", {}).get("MetricName", acl["Name"])
+        acl_name = acl["Name"]
         rule_metrics = ["ALL"] + [r.get("VisibilityConfig", {}).get("MetricName", r["Name"]) for r in acl.get("Rules", [])]
         for rule_metric in rule_metrics:
             for metric in RULE_METRICS:
                 key = rule_key(acl_arn, rule_metric, metric)
-                queries[key] = (key, metric, {"WebACL": acl_metric, "Rule": rule_metric, **region_dim}, "Sum")
+                queries[key] = (key, metric, {"WebACL": acl_name, "Rule": rule_metric, **region_dim}, "Sum")
         for label in sorted(_count_labels(acl, catalogue, rule_groups)):
             namespace, name = label.rsplit(":", 1)
             for metric in LABEL_METRICS:
                 key = label_key(acl_arn, label, metric)
-                queries[key] = (key, metric, {"WebACL": acl_metric, "LabelNamespace": namespace, "LabelName": name, **region_dim}, "Sum")
+                queries[key] = (key, metric, {"WebACL": acl_name, "LabelNamespace": namespace, "LabelName": name, **region_dim}, "Sum")
         for rule in acl.get("Rules", []):
             managed = rule.get("Statement", {}).get("ManagedRuleGroupStatement")
             if managed and managed.get("Version"):
