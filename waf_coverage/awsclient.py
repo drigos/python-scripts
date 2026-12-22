@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import functools
 import threading
 from dataclasses import dataclass
 from typing import Any, Callable
 
 import boto3
+import botocore.session
 from botocore.config import Config
 from botocore.exceptions import (
     BotoCoreError,
@@ -105,23 +107,32 @@ def classify_error(exc: BaseException) -> ErrorInfo:
     return ErrorInfo("exception", name, str(exc)[:500])
 
 
-class AccountContext:
-    """One boto3 session per account, shared by worker threads; clients are created under a lock and cached."""
+@functools.cache
+def _shared_loader() -> Any:
+    return botocore.session.Session().get_component("data_loader")
 
-    def __init__(self, profile: str, session_factory: Callable[..., Any] = boto3.Session) -> None:
+
+def new_session(profile_name: str) -> boto3.Session:
+    """A boto3 session that shares the parsed service models, about 20 MiB per session otherwise."""
+    core = botocore.session.Session()
+    core.register_component("data_loader", _shared_loader())
+    return boto3.Session(botocore_session=core, profile_name=profile_name)
+
+
+class AccountContext:
+    """One boto3 session per account, shared by worker threads. Clients are created under a lock.
+
+    Clients are not kept here: a run needs thousands of them, so each unit holds its own and releases them.
+    """
+
+    def __init__(self, profile: str, session_factory: Callable[..., Any] = new_session) -> None:
         self.profile = profile
         self._session = session_factory(profile_name=profile)
         self._lock = threading.Lock()
-        self._clients: dict[tuple[str, str, bool], Any] = {}
 
     def client(self, service: str, region: str, probe: bool = False) -> Any:
-        key = (service, region, probe)
         with self._lock:
-            if key not in self._clients:
-                self._clients[key] = self._session.client(
-                    service, region_name=region, config=PROBE_CONFIG if probe else BOTO_CONFIG
-                )
-            return self._clients[key]
+            return self._session.client(service, region_name=region, config=PROBE_CONFIG if probe else BOTO_CONFIG)
 
     def available_regions(self, service: str) -> set[str] | None:
         """Regions botocore knows for the service, or None when the service has no endpoint data."""

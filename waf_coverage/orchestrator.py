@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import socket
 import sys
 import traceback
@@ -102,6 +103,16 @@ def run_unit(unit: UnitContext, specs: Iterable[ServiceSpec], options: CollectOp
     return envelopes
 
 
+def _collect_unit(unit: UnitContext, specs: Iterable[ServiceSpec], options: CollectOptions) -> list[str]:
+    """Run one unit, free its memory and return the names of the services that failed."""
+    try:
+        return [e.service for e in run_unit(unit, specs, options) if e.status in {"error", "partial"}]
+    finally:
+        unit.release()
+        # boto3 clients are reference cycles: only the garbage collector frees them.
+        gc.collect()
+
+
 def _resolve(name: str) -> dict[str, Any]:
     try:
         canonical, aliases, addresses = socket.gethostbyname_ex(name)
@@ -161,14 +172,12 @@ def run_collect(accounts: list[Account], options: CollectOptions, warnings: list
     done = 0
     try:
         with ThreadPoolExecutor(max_workers=options.workers) as pool:
-            futures = {pool.submit(run_unit, unit, specs, options): unit for unit, specs in units}
+            futures = {pool.submit(_collect_unit, unit, specs, options): f"{unit.account.profile} {unit.region}" for unit, specs in units}
             for future in as_completed(futures):
-                unit = futures[future]
                 done += 1
-                envelopes = future.result()
-                failed = [e.service for e in envelopes if e.status in {"error", "partial"}]
+                failed = future.result()
                 errors += len(failed)
-                _say(options, f"[{done}/{len(units)}] {unit.account.profile} {unit.region}" + (f" issues: {', '.join(failed)}" if failed else ""))
+                _say(options, f"[{done}/{len(units)}] {futures[future]}" + (f" issues: {', '.join(failed)}" if failed else ""))
     except KeyboardInterrupt:
         manifest.update(status="aborted", finished_at=utcnow())
         writer.write_manifest(manifest)

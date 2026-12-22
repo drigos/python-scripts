@@ -28,6 +28,7 @@ class UnitContext:
     redactor: Redactor
     metrics_days: int = 30
     state: dict[str, Any] = field(default_factory=dict)
+    clients: dict[tuple[str, bool], Any] = field(default_factory=dict)
 
     @property
     def is_global(self) -> bool:
@@ -36,6 +37,19 @@ class UnitContext:
     @property
     def client_region(self) -> str:
         return GLOBAL_REGION if self.is_global else self.region
+
+    def client(self, service: str, probe: bool = False) -> Any:
+        key = (service, probe)
+        if key not in self.clients:
+            self.clients[key] = self.ctx.client(service, self.client_region, probe=probe)
+        return self.clients[key]
+
+    def release(self) -> None:
+        """Close the clients and drop what the collectors shared, once the unit is written to disk."""
+        for client in self.clients.values():
+            client.close()
+        self.clients.clear()
+        self.state.clear()
 
 
 def _strip(response: Any) -> Any:
@@ -57,7 +71,7 @@ class Call:
         self.last_error = ""
 
     def client(self, name: str, probe: bool = False) -> Any:
-        return self.unit.ctx.client(name, self.unit.client_region, probe=probe)
+        return self.unit.client(name, probe=probe)
 
     def _log(self, operation: str, target: str, status: str, started: float, kind: str = "", code: str = "", message: str = "") -> None:
         if self.unit.writer is None:

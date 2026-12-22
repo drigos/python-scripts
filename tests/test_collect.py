@@ -1,4 +1,5 @@
 import datetime as dt
+import weakref
 from pathlib import Path
 
 import boto3
@@ -6,8 +7,8 @@ import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
 from botocore.stub import Stubber
 
-from waf_coverage.awsclient import classify_error
-from waf_coverage.orchestrator import CollectOptions, run_unit
+from waf_coverage.awsclient import AccountContext, classify_error, new_session
+from waf_coverage.orchestrator import CollectOptions, _collect_unit, run_unit
 from waf_coverage.profiles import Account, read_profiles, select_accounts
 from waf_coverage.redact import Redactor
 from waf_coverage.services import REGIONAL_SERVICES
@@ -139,6 +140,39 @@ def test_scp_denial_skips_the_rest_of_the_region():
     specs = (ServiceSpec("wafv2", "regional", denied), ServiceSpec("elbv2", "regional", lambda c: {"load_balancers": []}, resource=True))
     envelopes = run_unit(_unit({}), specs, CollectOptions(output_dir=Path(".")))
     assert [e.status for e in envelopes] == ["denied-scp", "skipped"]
+
+
+def test_unit_frees_its_clients_and_state(monkeypatch):
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "x")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "x")
+    ctx = AccountContext("acme", session_factory=lambda profile_name: boto3.Session())
+    regional, other = _unit({}), _unit({}, region="global")
+    regional.ctx = other.ctx = ctx
+    refs = []
+
+    def collect(call):
+        client = call.client("wafv2")
+        assert call.client("wafv2") is client
+        refs.append(weakref.ref(client))
+        call.unit.state["web_acls"] = ["acme"]
+        call.call(_Raiser(_client_error("AccessDenied")), "list_web_acls", impact="enumeration")
+        return {}
+
+    # Both units use us-east-1 at the same time: releasing one must not close the client of the other.
+    kept = other.client("wafv2")
+    assert _collect_unit(regional, (ServiceSpec("wafv2", "regional", collect),), CollectOptions(output_dir=Path("."))) == ["wafv2"]
+    assert refs[0]() is None
+    assert not regional.clients and not regional.state
+    assert other.client("wafv2") is kept
+
+
+def test_sessions_share_the_service_models(tmp_path, monkeypatch):
+    path = tmp_path / "config"
+    path.write_text(AWS_CONFIG, encoding="utf-8")
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(path))
+    first, second = new_session("ro-acme-mgm"), new_session("ro-beta")
+    assert (first.profile_name, second.profile_name) == ("ro-acme-mgm", "ro-beta")
+    assert first._session.get_component("data_loader") is second._session.get_component("data_loader")
 
 
 class _Raiser:
